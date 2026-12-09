@@ -1,66 +1,36 @@
 <div id="top"></div>
-<!--
-*** Thanks for checking out the Best-README-Template. If you have a suggestion
-*** that would make this better, please fork the repo and create a pull request
-*** or simply open an issue with the tag "enhancement".
-*** Don't forget to give the project a star!
-*** Thanks again! Now go create something AMAZING! :D
--->
-
-
 
 <!-- PROJECT SHIELDS -->
-<!--
-*** I'm using markdown "reference style" links for readability.
-*** Reference links are enclosed in brackets [ ] instead of parentheses ( ).
-*** See the bottom of this document for the declaration of the reference variables
-*** for contributors-url, forks-url, etc. This is an optional, concise syntax you may use.
-*** https://www.markdownguide.org/basic-syntax/#reference-style-links
--->
-[![Contributors][contributors-shield]][contributors-url]
-[![Forks][forks-shield]][forks-url]
-[![Stargazers][stars-shield]][stars-url]
-[![Issues][issues-shield]][issues-url]
-[![MIT License][license-shield]][license-url]
-[![LinkedIn][linkedin-shield]][linkedin-url]
 
-
+[![Contributors][contributors-shield]][contributors-url] [![Forks][forks-shield]][forks-url] [![Stargazers][stars-shield]][stars-url] [![Issues][issues-shield]][issues-url] [![MIT License][license-shield]][license-url]
 
 <!-- PROJECT LOGO -->
 <br />
 <div align="center">
-  <a href="https://github.com/othneildrew/Best-README-Template">
-    <img src="images/logo.png" alt="Logo" width="80" height="80">
-  </a>
-
-  <h3 align="center">Best-README-Template</h3>
 
   <p align="center">
-    An awesome README template to jumpstart your projects!
+    <a href="https://github.com/JeremieRodon/nixgen">
+      <img src="assets/logo.svg" alt="nixgen logo" width="128" height="128">
+    </a>
+  </p>
+
+  <h3 align="center">nixgen</h3>
+
+  <p align="center">
+    Keep NixOS generations and git history in sync with one tag per generation.
     <br />
-    <a href="https://github.com/othneildrew/Best-README-Template"><strong>Explore the docs »</strong></a>
     <br />
-    <br />
-    <a href="https://github.com/othneildrew/Best-README-Template">View Demo</a>
+    <a href="https://github.com/JeremieRodon/nixgen/issues">Report Bug</a>
     ·
-    <a href="https://github.com/othneildrew/Best-README-Template/issues">Report Bug</a>
-    ·
-    <a href="https://github.com/othneildrew/Best-README-Template/issues">Request Feature</a>
+    <a href="https://github.com/JeremieRodon/nixgen/issues">Request Feature</a>
   </p>
 </div>
-
-
 
 <!-- TABLE OF CONTENTS -->
 <details>
   <summary>Table of Contents</summary>
   <ol>
-    <li>
-      <a href="#about-the-project">About The Project</a>
-      <ul>
-        <li><a href="#built-with">Built With</a></li>
-      </ul>
-    </li>
+    <li><a href="#about-the-project">About The Project</a></li>
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
@@ -69,7 +39,6 @@
       </ul>
     </li>
     <li><a href="#usage">Usage</a></li>
-    <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#contributing">Contributing</a></li>
     <li><a href="#license">License</a></li>
     <li><a href="#contact">Contact</a></li>
@@ -77,193 +46,198 @@
   </ol>
 </details>
 
-
-
 <!-- ABOUT THE PROJECT -->
+
 ## About The Project
 
-[![Product Name Screen Shot][product-screenshot]](https://example.com)
+`nixgen` wraps `nixos-rebuild` for a flake-based NixOS configuration kept in git. Every system generation built from a commit gets an annotated tag `gen-<host>-<N>` pointing at that commit, pushed to the remote, where `<host>` is the machine's host name and `<N>` the generation number. On a host named `laptop`, checking out `gen-laptop-42` gives you the exact sources of generation 42.
 
-There are many great README templates available on GitHub; however, I didn't find one that really suited my needs so I created this enhanced one. I want to create a README template so amazing that it'll be the last one you ever need -- I think this is it.
-
-Here's why:
-* Your time should be focused on creating something amazing. A project that solves a problem and helps others
-* You shouldn't be doing the same tasks over and over like creating a README from scratch
-* You should implement DRY principles to the rest of your life :smile:
-
-Of course, no one template will serve all projects since your needs may be different. So I'll be adding more in the near future. You may also suggest changes by forking this repo and creating a pull request or opening an issue. Thanks to all the people have contributed to expanding this template!
-
-Use the `BLANK_README.md` to get started.
+- Tags are derived from the revision each generation records (`system.configurationRevision`), so `nixgen sync` can rebuild them at any time, on any machine sharing the remote.
+- Deleting a generation with `nixgen` deletes its tag, locally and on the remote. Generations deleted otherwise (e.g. `nix-collect-garbage -d`) keep their tag until `nixgen sync`.
+- `switch` and `boot` refuse to build uncommitted changes; `test` lets you iterate on a dirty tree without creating a generation.
+- `yank` and `--replace` let a failed attempt be discarded so the next generation reuses its number.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
-
-### Built With
-
-This section should list any major frameworks/libraries used to bootstrap your project. Leave any add-ons/plugins for the acknowledgements section. Here are a few examples.
-
-* [![Next][Next.js]][Next-url]
-* [![React][React.js]][React-url]
-* [![Vue][Vue.js]][Vue-url]
-* [![Angular][Angular.io]][Angular-url]
-* [![Svelte][Svelte.dev]][Svelte-url]
-* [![Laravel][Laravel.com]][Laravel-url]
-* [![Bootstrap][Bootstrap.com]][Bootstrap-url]
-* [![JQuery][JQuery.com]][JQuery-url]
-
-<p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- GETTING STARTED -->
-## Getting Started
 
-This is an example of how you may give instructions on setting up your project locally.
-To get a local copy up and running follow these simple example steps.
+## Getting Started
 
 ### Prerequisites
 
-This is an example of how to list things you need to use the software and how to install them.
-* npm
-  ```sh
-  npm install npm@latest -g
+- A NixOS system configured from a flake, in a git checkout with a remote you can push to.
+- The flake sets the revision of each generation. Without it, no generation is tagged:
+  ```nix
+  system.configurationRevision = self.rev or self.dirtyRev or null;
   ```
+- A recent `nixos-rebuild` (NixOS 26.11 or unstable): `nixgen` uses `list-generations --json`, `--store-path` and `--elevate`.
+- `sudo` rights. Run `nixgen` as your user, never as root: git operations must use your credentials.
 
 ### Installation
 
-_Below is an example of how you can instruct your audience on installing and setting up your app. This template doesn't rely on any external dependencies or services._
+Add the flake as an input and import its NixOS module:
 
-1. Get a free API Key at [https://example.com](https://example.com)
-2. Clone the repo
-   ```sh
-   git clone https://github.com/your_username_/Project-Name.git
-   ```
-3. Install NPM packages
-   ```sh
-   npm install
-   ```
-4. Enter your API in `config.js`
-   ```js
-   const API_KEY = 'ENTER YOUR API';
-   ```
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    nixgen = {
+      url = "github:JeremieRodon/nixgen";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { self, nixpkgs, nixgen, ... }: {
+    # nixgen builds the configuration named after the host name, here `laptop`.
+    nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
+      modules = [
+        nixgen.nixosModules.default
+        {
+          system.configurationRevision = self.rev or self.dirtyRev or null;
+          programs.nixgen.enable = true;
+        }
+        ./configuration.nix
+      ];
+    };
+  };
+}
+```
+
+Module options (all optional):
+
+| Option | Default | Environment variable |
+| --- | --- | --- |
+| `programs.nixgen.flake` | directory of `/etc/nixos/flake.nix`, symlinks resolved | `NIXGEN_FLAKE` |
+| `programs.nixgen.host` | host name at run time | `NIXGEN_HOST` |
+| `programs.nixgen.remote` | `origin` | `NIXGEN_REMOTE` |
+| `programs.nixgen.tagPrefix` | `gen-<host>-` | `NIXGEN_TAG_PREFIX` |
+
+Environment variables override the module options.
+
+> [!WARNING] Tags named `<prefix><N>` that belong to no existing generation are deleted, locally and on the remote.
+
+The package is also exposed as `packages.<system>.nixgen` and through `overlays.default`, for use without the module.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- USAGE EXAMPLES -->
+
 ## Usage
 
-Use this space to show useful examples of how a project can be used. Additional screenshots, code examples and demos work well in this space. You may also link to more resources.
+See `man nixgen`.
 
-_For more examples, please refer to the [Documentation](https://example.com)_
+| Command | Effect |
+| --- | --- |
+| `nixgen test [OPTS] [ARGS]` | `nixos-rebuild test`; uncommitted changes allowed, no generation created |
+| `nixgen switch [OPTS] [ARGS]` | build `HEAD`, switch to it, tag and push the generation |
+| `nixgen boot [OPTS] [ARGS]` | same as `switch`, activated at next boot |
+| `nixgen yank` | roll back to the previous generation and delete the current one |
+| `nixgen del GENS...` | delete generations (`nix-env` syntax: `42 43`, `+5`, `30d`, `old`) |
+| `nixgen list` | list the generations with their revision, tag and labels |
+| `nixgen sync` | fetch and prune the remote, fast-forward local branches, reconcile tags |
+| `nixgen gc` | collect garbage |
+
+| Option | Applies to | Effect |
+| --- | --- | --- |
+| `--no-build-logs` | `test`, `switch`, `boot` | show the progress bar instead of the full build logs |
+| `--replace` | `switch`, `boot` | delete the current generation first, so the new one takes its number |
+
+Other arguments go to `nixos-rebuild` (`test`) or `nix build` (`switch`, `boot`).
+
+Untracked files are invisible to the flake, `test` included: `git add` new files before building.
+
+A typical cycle on a host named `laptop`:
+
+```sh
+nixgen test                # iterate on a dirty tree
+git commit -am "Enable foo"
+nixgen switch              # generation 42, tagged gen-laptop-42
+```
+
+If generation 42 turns out broken, drop it and its tag; the next `switch` creates 42 again:
+
+```sh
+nixgen yank                # back to 41, generation 42 and gen-laptop-42 deleted
+```
+
+`nixgen list` marks dirty revisions with `+`, in yellow on a terminal:
+
+```
+GEN  DATE                NIXOS                    KERNEL   REVISION      TAG                LABELS
+*    2026-12-08 21:14:03 26.11.20261205.1a2b3c4   6.12.61  9f3e2d1c0b4a+ -                  running
+42   2026-12-08 20:02:11 26.11.20261205.1a2b3c4   6.12.61  4c5d6e7f8a9b  gen-laptop-42      booted default
+41   2026-12-01 09:30:47 26.11.20261128.5e6f7a8   6.12.60  0a1b2c3d4e5f  gen-laptop-41
+```
+
+| Label     | Meaning                                                  |
+| --------- | -------------------------------------------------------- |
+| `booted`  | the generation the machine started from                  |
+| `default` | the generation the system profile points to, booted next |
+| `running` | the active system                                        |
+
+The running system gets its own `*` row when it matches no generation, as after `nixgen test`.
+
+If the remote is unreachable after a build, the generation is still created; run `nixgen sync` later to push its tag.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
-
-<!-- ROADMAP -->
-## Roadmap
-
-- [x] Add Changelog
-- [x] Add back to top links
-- [ ] Add Additional Templates w/ Examples
-- [ ] Add "components" document to easily copy & paste sections of the readme
-- [ ] Multi-language Support
-    - [ ] Chinese
-    - [ ] Spanish
-
-See the [open issues](https://github.com/othneildrew/Best-README-Template/issues) for a full list of proposed features (and known issues).
-
-<p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- CONTRIBUTING -->
+
 ## Contributing
 
-Contributions are what make the open source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated**.
-
-If you have a suggestion that would make this better, please fork the repo and create a pull request. You can also simply open an issue with the tag "enhancement".
-Don't forget to give the project a star! Thanks again!
+Contributions are welcome. Open an issue to discuss significant changes before submitting a pull request.
 
 1. Fork the Project
 2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+3. Check and format your changes (`nix fmt && nix flake check`)
+4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+5. Push to the Branch (`git push origin feature/AmazingFeature`)
+6. Open a Pull Request
+
+`nix flake check` runs `shellcheck` on the scripts and evaluates the NixOS module.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- LICENSE -->
+
 ## License
 
-Distributed under the MIT License. See `LICENSE.txt` for more information.
+Distributed under the MIT License. See `LICENSE` for more information.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- CONTACT -->
+
 ## Contact
 
-Your Name - [@your_twitter](https://twitter.com/your_username) - email@example.com
+Jérémie RODON ([@JeremieRodon](https://github.com/JeremieRodon)) [![LinkedIn][linkedin-shield]][linkedin-url] — [RustyServerless](https://github.com/RustyServerless) [rustysl.com](https://rustysl.com/)
 
-Project Link: [https://github.com/your_username/repo_name](https://github.com/your_username/repo_name)
+Project Link: [https://github.com/JeremieRodon/nixgen](https://github.com/JeremieRodon/nixgen)
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- ACKNOWLEDGMENTS -->
+
 ## Acknowledgments
 
-Use this space to list resources you find helpful and would like to give credit to. I've included a few of my favorites to kick things off!
-
-* [Choose an Open Source License](https://choosealicense.com)
-* [GitHub Emoji Cheat Sheet](https://www.webpagefx.com/tools/emoji-cheat-sheet)
-* [Malven's Flexbox Cheatsheet](https://flexbox.malven.co/)
-* [Malven's Grid Cheatsheet](https://grid.malven.co/)
-* [Img Shields](https://shields.io)
-* [GitHub Pages](https://pages.github.com)
-* [Font Awesome](https://fontawesome.com)
-* [React Icons](https://react-icons.github.io/react-icons/search)
+- [Best-README-Template](https://github.com/othneildrew/Best-README-Template)
+- [Img Shields](https://shields.io)
+- [OpenCode](https://opencode.ai)
 
 <p align="right">(<a href="#top">back to top</a>)</p>
-
-
 
 <!-- MARKDOWN LINKS & IMAGES -->
 <!-- https://www.markdownguide.org/basic-syntax/#reference-style-links -->
-[contributors-shield]: https://img.shields.io/github/contributors/othneildrew/Best-README-Template.svg?style=for-the-badge
-[contributors-url]: https://github.com/othneildrew/Best-README-Template/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/othneildrew/Best-README-Template.svg?style=for-the-badge
-[forks-url]: https://github.com/othneildrew/Best-README-Template/network/members
-[stars-shield]: https://img.shields.io/github/stars/othneildrew/Best-README-Template.svg?style=for-the-badge
-[stars-url]: https://github.com/othneildrew/Best-README-Template/stargazers
-[issues-shield]: https://img.shields.io/github/issues/othneildrew/Best-README-Template.svg?style=for-the-badge
-[issues-url]: https://github.com/othneildrew/Best-README-Template/issues
-[license-shield]: https://img.shields.io/github/license/othneildrew/Best-README-Template.svg?style=for-the-badge
-[license-url]: https://github.com/othneildrew/Best-README-Template/blob/master/LICENSE.txt
-[linkedin-shield]: https://img.shields.io/badge/-LinkedIn-black.svg?style=for-the-badge&logo=linkedin&colorB=555
-[linkedin-url]: https://linkedin.com/in/othneildrew
-[product-screenshot]: images/screenshot.png
-[Next.js]: https://img.shields.io/badge/next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white
-[Next-url]: https://nextjs.org/
-[React.js]: https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB
-[React-url]: https://reactjs.org/
-[Vue.js]: https://img.shields.io/badge/Vue.js-35495E?style=for-the-badge&logo=vuedotjs&logoColor=4FC08D
-[Vue-url]: https://vuejs.org/
-[Angular.io]: https://img.shields.io/badge/Angular-DD0031?style=for-the-badge&logo=angular&logoColor=white
-[Angular-url]: https://angular.io/
-[Svelte.dev]: https://img.shields.io/badge/Svelte-4A4A55?style=for-the-badge&logo=svelte&logoColor=FF3E00
-[Svelte-url]: https://svelte.dev/
-[Laravel.com]: https://img.shields.io/badge/Laravel-FF2D20?style=for-the-badge&logo=laravel&logoColor=white
-[Laravel-url]: https://laravel.com
-[Bootstrap.com]: https://img.shields.io/badge/Bootstrap-563D7C?style=for-the-badge&logo=bootstrap&logoColor=white
-[Bootstrap-url]: https://getbootstrap.com
-[JQuery.com]: https://img.shields.io/badge/jQuery-0769AD?style=for-the-badge&logo=jquery&logoColor=white
-[JQuery-url]: https://jquery.com 
+
+[contributors-shield]: https://img.shields.io/github/contributors/JeremieRodon/nixgen.svg?style=for-the-badge
+[contributors-url]: https://github.com/JeremieRodon/nixgen/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/JeremieRodon/nixgen.svg?style=for-the-badge
+[forks-url]: https://github.com/JeremieRodon/nixgen/network/members
+[stars-shield]: https://img.shields.io/github/stars/JeremieRodon/nixgen.svg?style=for-the-badge
+[stars-url]: https://github.com/JeremieRodon/nixgen/stargazers
+[issues-shield]: https://img.shields.io/github/issues/JeremieRodon/nixgen.svg?style=for-the-badge
+[issues-url]: https://github.com/JeremieRodon/nixgen/issues
+[license-shield]: https://img.shields.io/github/license/JeremieRodon/nixgen.svg?style=for-the-badge
+[license-url]: https://github.com/JeremieRodon/nixgen/blob/main/LICENSE
+[linkedin-shield]: https://img.shields.io/badge/linkedin-0077B5?style=for-the-badge&logo=linkedin&logoColor=white
+[linkedin-url]: https://linkedin.com/in/JeremieRodon
