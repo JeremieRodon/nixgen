@@ -9,6 +9,7 @@ set -euo pipefail
 # Deleting the latest generation lets the next one reuse its number: Nix numbers
 # a new generation as the highest existing one + 1.
 
+VERSION=0.1.0
 PROFILE=/nix/var/nix/profiles/system
 REMOTE=${NIXGEN_REMOTE:-origin}
 HOST=${NIXGEN_HOST:-$(uname -n)}
@@ -19,6 +20,11 @@ die() {
   info "$*"
   exit 1
 }
+
+if [ "${1:-}" = --version ]; then
+  echo "nixgen $VERSION"
+  exit
+fi
 
 [ "$EUID" -ne 0 ] || die "run as your user; nixgen calls sudo itself"
 if [ -n "${NIXGEN_FLAKE:-}" ]; then
@@ -43,6 +49,7 @@ Usage: nixgen <command> [args]
   list                       list generations with their revision, tag and labels
   sync                       fetch and prune the remote, fast-forward branches, reconcile tags
   gc                         collect garbage
+  --version                  print the version
 
 OPTS:
   --no-build-logs  show the progress bar instead of full build logs (-L)

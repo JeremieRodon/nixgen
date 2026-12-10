@@ -16,6 +16,8 @@ nixgen - keep NixOS generations and git history in sync with one tag per generat
 
 *nixgen* *list*|*sync*|*gc*|*help*
 
+*nixgen* *--version*
+
 # DESCRIPTION
 
 *nixgen* wraps *nixos-rebuild*(8) for a flake-based NixOS configuration kept in
@@ -77,6 +79,9 @@ files before building.
 
 *help*, *-h*, *--help*
 	Print a usage summary.
+
+*--version*
+	Print the version.
 
 # OPTIONS
 

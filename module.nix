@@ -3,7 +3,8 @@
   lib,
   pkgs,
   ...
-}: let
+}:
+let
   cfg = config.programs.nixgen;
 
   env = lib.filterAttrs (_: v: v != null) {
@@ -16,18 +17,23 @@
   # Defaults only: variables set in the caller's environment win.
   wrapped = pkgs.symlinkJoin {
     name = "nixgen-wrapped-${cfg.package.version}";
-    paths = [cfg.package];
-    nativeBuildInputs = [pkgs.makeWrapper];
+    paths = [ cfg.package ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
-      wrapProgram $out/bin/nixgen ${lib.concatStringsSep " " (lib.mapAttrsToList (n: v: "--set-default ${n} ${lib.escapeShellArg v}") env)}
+      wrapProgram $out/bin/nixgen ${
+        lib.concatStringsSep " " (
+          lib.mapAttrsToList (n: v: "--set-default ${n} ${lib.escapeShellArg v}") env
+        )
+      }
     '';
     inherit (cfg.package) meta;
   };
-in {
+in
+{
   options.programs.nixgen = {
     enable = lib.mkEnableOption "nixgen, a NixOS generation manager that tags each generation in git";
 
-    package = lib.mkPackageOption pkgs "nixgen" {};
+    package = lib.mkPackageOption pkgs "nixgen" { };
 
     flake = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -67,7 +73,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [wrapped];
+    environment.systemPackages = [ wrapped ];
 
     warnings = lib.optional (config.system.configurationRevision == null) ''
       programs.nixgen: system.configurationRevision is null, so generations cannot be tagged.

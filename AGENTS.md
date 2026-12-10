@@ -6,10 +6,11 @@
 
 | Command | Covers |
 | --- | --- |
-| `nix fmt` | Nix files only (alejandra) |
+| `nix fmt` | Nix files only (nixfmt) |
 | `nix flake check` | shellcheck on both scripts (package `checkPhase`) and evaluation/build of the module in a dummy NixOS system |
-| `nix run nixpkgs#shfmt -- -i 2 -d src/` | Bash style; not enforced by the flake, but the scripts are currently clean |
+| `nix run nixpkgs#shfmt -- -i 2 -d src/` | Bash style of `src/` |
 
+- `.hooks/pre-commit` runs all three (`nix fmt -- --ci`) on the staged content when `*.nix`, `flake.lock` or `src/` changes; it is installed by the dev shell or `scripts/install-hooks.sh`.
 - The flake only sees git-tracked files: `git add` new files before `nix flake check`/`nix build`.
 - There are no tests. Never run `nixgen switch|boot|yank|del|gc|sync` to try a change: they modify the system profile through `sudo` and push/delete tags on the remote. `nixgen` also refuses to run as root.
 

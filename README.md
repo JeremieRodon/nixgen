@@ -188,13 +188,24 @@ If the remote is unreachable after a build, the generation is still created; run
 Contributions are welcome. Open an issue to discuss significant changes before submitting a pull request.
 
 1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Check and format your changes (`nix fmt && nix flake check`)
-4. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-5. Push to the Branch (`git push origin feature/AmazingFeature`)
-6. Open a Pull Request
+2. Enter the dev shell (`direnv allow` or `nix develop`), which installs the pre-commit hook, or run `./scripts/install-hooks.sh`
+3. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+4. Format your changes (`nix fmt`)
+5. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+6. Push to the Branch (`git push origin feature/AmazingFeature`)
+7. Open a Pull Request
 
-`nix flake check` runs `shellcheck` on the scripts and evaluates the NixOS module.
+The pre-commit hook checks the staged content, and aborts the commit on failure, with:
+
+- `nix fmt -- --ci`: Nix formatting;
+- `nix run nixpkgs#shfmt -- -i 2 -d src/`: Bash formatting;
+- `nix flake check`: `shellcheck` on the scripts and evaluation of the NixOS module.
+
+Run your uncommitted version from the repository (`git add` new files first):
+
+```sh
+nix run .#nixgen -- list
+```
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 

@@ -7,7 +7,7 @@ _nixgen() {
   prev=${COMP_WORDS[COMP_CWORD - 1]}
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    mapfile -t COMPREPLY < <(compgen -W "test switch boot yank del list sync gc help" -- "$cur")
+    mapfile -t COMPREPLY < <(compgen -W "test switch boot yank del list sync gc help --version" -- "$cur")
     return
   fi
 

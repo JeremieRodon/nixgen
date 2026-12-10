@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+if ! git diff --cached --name-only | grep -qE '(\.nix$|^flake\.lock$|^src/)'; then
+  echo "No Nix or script changes staged, skipping checks..."
+  exit 0
+fi
+
+echo "Running pre-commit checks on staged files..."
+
+# Check the staged content only: set unstaged and untracked changes aside.
+stashes=$(git stash list | wc -l)
+git stash push -q --include-untracked --keep-index || exit 1
+stashed=false
+[ "$(git stash list | wc -l)" -gt "$stashes" ] && stashed=true
+
+restore() {
+  # Drop what the formatter rewrote, so the stash applies cleanly.
+  git checkout -q -- .
+  if $stashed; then
+    echo "Restoring working tree state..."
+    git stash pop -q
+  fi
+}
+trap restore EXIT
+
+status=0
+
+echo "Checking Nix formatting..."
+nix fmt -- --ci || status=1
+
+echo "Checking Bash formatting..."
+nix run nixpkgs#shfmt -- -i 2 -d src/ || status=1
+
+echo "Running nix flake check..."
+nix flake check || status=1
+
+if [ $status -eq 0 ]; then
+  echo "All pre-commit checks passed!"
+else
+  echo "Pre-commit checks failed!"
+fi
+exit $status
