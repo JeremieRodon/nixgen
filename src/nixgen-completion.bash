@@ -1,29 +1,42 @@
 # shellcheck shell=bash
 
 _nixgen() {
-  local cur prev cmd opts w l current
-  local candidates=()
+  local cur prev cmd='' w l current i
+  local used=() candidates=() filtered=()
   cur=${COMP_WORDS[COMP_CWORD]}
   prev=${COMP_WORDS[COMP_CWORD - 1]}
 
-  if [ "$COMP_CWORD" -eq 1 ]; then
-    mapfile -t COMPREPLY < <(compgen -W "test switch boot yank del list sync gc help --version" -- "$cur")
+  for ((i = 1; i < COMP_CWORD; i++)); do
+    w=${COMP_WORDS[i]}
+    case $w in
+    --) return ;;
+    --config-file)
+      used+=(--config-file)
+      # Bash splits --config-file=PATH into "--config-file" "=" "PATH".
+      [ "${COMP_WORDS[i + 1]}" != = ] || i=$((i + 1))
+      i=$((i + 1))
+      ;;
+    --config-file=*) used+=(--config-file) ;;
+    -*) used+=("$w") ;;
+    *)
+      if [ -z "$cmd" ]; then cmd=$w; else used+=("$w"); fi
+      ;;
+    esac
+  done
+
+  if [ "$prev" = --config-file ] || { [ "$prev" = = ] && [ "${COMP_WORDS[COMP_CWORD - 2]}" = --config-file ]; }; then
+    [ "$cur" != = ] || return
+    compopt -o filenames
+    mapfile -t COMPREPLY < <(compgen -f -- "$cur")
     return
   fi
 
-  cmd=${COMP_WORDS[1]}
+  candidates=(--config-file)
   case $cmd in
-  test | switch | boot)
-    if [ "$prev" = --log-format ]; then
-      mapfile -t COMPREPLY < <(compgen -W "raw bar bar-with-logs internal-json" -- "$cur")
-      return
-    fi
-    opts="--no-build-logs --log-format"
-    [ "$cmd" = test ] || opts="--replace $opts"
-    for w in $opts; do
-      [[ " ${COMP_WORDS[*]:2:COMP_CWORD-2} " == *" $w "* ]] || candidates+=("$w")
-    done
-    ;;
+  '') candidates+=(test switch boot yank del list sync gc help --help --version) ;;
+  test) candidates+=(--no-build-logs --) ;;
+  switch | boot) candidates+=(--replace --no-build-logs --) ;;
+  yank | list | sync | gc) ;;
   del)
     current=$(readlink /nix/var/nix/profiles/system)
     for l in /nix/var/nix/profiles/system-*-link; do
@@ -33,18 +46,14 @@ _nixgen() {
       candidates+=("${l%-link}")
     done
     candidates+=(old)
-    local filtered=()
-    for w in "${candidates[@]}"; do
-      [[ " ${COMP_WORDS[*]:2:COMP_CWORD-2} " == *" $w "* ]] || filtered+=("$w")
-    done
-    candidates=("${filtered[@]}")
     ;;
-  *)
-    return
-    ;;
+  *) return ;;
   esac
 
-  mapfile -t COMPREPLY < <(compgen -W "${candidates[*]}" -- "$cur")
+  for w in "${candidates[@]}"; do
+    [[ " ${used[*]} " == *" $w "* ]] || filtered+=("$w")
+  done
+  mapfile -t COMPREPLY < <(compgen -W "${filtered[*]}" -- "$cur")
 }
 
 complete -F _nixgen nixgen

@@ -6,15 +6,15 @@ nixgen - keep NixOS generations and git history in sync with one tag per generat
 
 # SYNOPSIS
 
-*nixgen* *test* [*--no-build-logs*] [_ARGS_...]
+*nixgen* *test* [*--config-file* _PATH_] [*--no-build-logs*] [*--* _ARGS_...]
 
-*nixgen* *switch*|*boot* [*--no-build-logs*] [*--replace*] [_ARGS_...]
+*nixgen* *switch*|*boot* [*--config-file* _PATH_] [*--no-build-logs*] [*--replace*] [*--* _ARGS_...]
 
-*nixgen* *yank*
+*nixgen* *yank*|*list*|*sync*|*gc* [*--config-file* _PATH_]
 
-*nixgen* *del* _GENS_...
+*nixgen* *del* [*--config-file* _PATH_] _GENS_...
 
-*nixgen* *list*|*sync*|*gc*|*help*
+*nixgen* *help*|*-h*|*--help*
 
 *nixgen* *--version*
 
@@ -23,11 +23,11 @@ nixgen - keep NixOS generations and git history in sync with one tag per generat
 *nixgen* wraps *nixos-rebuild*(8) for a flake-based NixOS configuration kept in
 git. Every system generation built from a commit gets an annotated tag
 _<prefix><N>_ pointing at that commit, pushed to the remote, where _<N>_ is the
-generation number. Checking out *gen-laptop-42* gives the exact sources of
-generation 42 of host *laptop*.
+generation number. With the default prefix, checking out (e.g.)
+*gen-laptop-42* gives the exact sources of generation 42 of host *laptop*.
 
 The flake must record the revision of each generation; without it, no
-generation is tagged:
+generation can be tagged:
 
 ```
 system.configurationRevision = self.rev or self.dirtyRev or null;
@@ -36,28 +36,26 @@ system.configurationRevision = self.rev or self.dirtyRev or null;
 Run *nixgen* as your user: it refuses to run as root and calls *sudo*(8) itself,
 so git uses your credentials.
 
-Untracked files are invisible to the flake, *test* included: *git add* new
-files before building.
-
 # COMMANDS
 
-*test* [*--no-build-logs*] [_ARGS_...]
+*test*
 	Run *nixos-rebuild test*. Uncommitted changes are allowed; no generation
-	is created.
+	is created. Untracked files are invisible to the flake, *test* included:
+	*git add* new files before invoking.
 
-*switch* [*--no-build-logs*] [*--replace*] [_ARGS_...]
+*switch*
 	Build *HEAD*, switch to it, then tag the new generation and push the tag.
 	Refuses to run with uncommitted changes to tracked files. Fails if the new
 	generation does not record *HEAD* as its revision.
 
-*boot* [*--no-build-logs*] [*--replace*] [_ARGS_...]
-	Same as *switch*, activated at next boot.
+*boot*
+	Same as *switch*, but only prepare the boot partition without activating.
 
 *yank*
 	Roll back to the previous generation and delete the current one, with its
-	tag. The next *switch* or *boot* reuses its number. The current generation
-	must be the latest one. If it is not the running system, only the boot
-	entries are updated.
+	tag. The next *switch* or *boot* reuses its number, effectivel replacing
+	it. The current generation must be the latest one. If it is not the running
+	system, only the boot entries are updated.
 
 *del* _GENS_...
 	Delete generations and their tags. _GENS_ uses the *nix-env*(1) syntax:
@@ -71,28 +69,41 @@ files before building.
 	tracking it (diverged branches are left untouched); reconcile tags.
 	Repairs tags after a failed push, or after generations were deleted
 	without *nixgen*, e.g. by *nix-collect-garbage -d*.
-	*Every* local tag absent from the remote is deleted, not only generation
-	tags: push local-only tags before running it.
+	*Every* local tag absent from the remote is deleted.
 
 *gc*
 	Run *nix-collect-garbage*. Deletes no generation.
 
-*help*, *-h*, *--help*
+*help*
 	Print a usage summary.
-
-*--version*
-	Print the version.
 
 # OPTIONS
 
+Options are accepted anywhere before *--*. An option invalid for the command,
+or unknown, is an error.
+
+*--config-file* _PATH_, *--config-file=*_PATH_
+	Read the configuration from _PATH_ instead of _/etc/nixgen/config_; see
+	*CONFIGURATION FILE*. Fails if _PATH_ does not exist.
+
 *--no-build-logs*
-	Show the progress bar instead of the full build logs (*-L*).
+	*test*, *switch*, *boot*: show the progress bar instead of the full
+	build logs (*-L*).
 
 *--replace*
 	*switch*, *boot*: delete the current generation first, so the new one
 	takes its number. Same constraints as *yank*.
 
-Other _ARGS_ go to *nixos-rebuild* (*test*) or *nix build* (*switch*, *boot*).
+*-h*, *--help*
+	Print a usage summary and exit, ignoring every other argument.
+
+*--version*
+	Print the version and exit, ignoring every other argument.
+
+*--* _ARGS_...
+	*test*, *switch*, *boot*: pass _ARGS_ unparsed to *nixos-rebuild*
+	(*test*) or *nix build* (*switch*, *boot*), e.g.
+	*nixgen switch -- --option cores 4*. Nothing else is forwarded.
 
 # TAGS
 
@@ -104,8 +115,7 @@ command that creates or deletes generations:
   annotated tag holding its date, NixOS version and kernel version;
 - generations with a dirty, unknown or missing revision stay untagged;
 - tags named exactly _<prefix><digits>_ that belong to no existing generation
-  are *deleted, locally and on the remote*. Other tags sharing the prefix, such
-  as *gen-pc-2-5* for the prefix *gen-pc-*, are left alone.
+  are *deleted, locally and on the remote*.
 
 If the remote is unreachable, the generation is still created; run
 *nixgen sync* later to push its tag.
@@ -122,40 +132,77 @@ GEN  DATE                NIXOS                    KERNEL   REVISION      TAG    
 *REVISION* is suffixed with *+* when dirty, in yellow on a terminal unless
 *NO\_COLOR* is set. *TAG* is *-* when the local tag does not exist.
 
-The running system gets its own *\** row when it matches no generation, as
-after *nixgen test*.
+*GEN* is *\** when the running system does not match any generation, as after
+*nixgen test*.
 
 [[ *Label*
 :[ *Meaning*
 |  *booted*
-:  the generation the machine started from
+:  the generation the machine started from, i.e. the generation that can provably boot
 |  *default*
-:  the generation the system profile points to, booted next
+:  the generation the system profile points to, i.e. used by default at the next reboot
 |  *running*
-:  the active system
+:  the currently active system
 
-# ENVIRONMENT
+# CONFIGURATION FILE
 
-*NIXGEN\_FLAKE*
+One _key_*=*_value_ per line, the value running to the end of the line,
+without quoting. Blank lines and lines starting with *#* are ignored; any
+other line is an error.
+
+Values expand *$*_NAME_ and *${*_NAME_*}* to the value of the variable _NAME_,
+which must be set and non-empty; *$$* is a literal *$*. Any other *$* is an
+error. Example: *tag\_prefix=nixos-${HOSTNAME}-*.
+
+*flake*
 	Flake directory, inside a git checkout. Default: the directory of
 	_/etc/nixos/flake.nix_, symlinks resolved.
 
-*NIXGEN\_HOST*
-	Attribute of *nixosConfigurations* to build. Default: the host name.
+*nixos\_configuration*
+	Attribute of *nixosConfigurations* to build. Default: *$HOSTNAME*.
 
-*NIXGEN\_REMOTE*
+*remote*
 	Git remote holding the tags. Default: *origin*.
 
+*tag\_prefix*
+	Tag prefix, which must not end with a digit. Default: *gen-$HOSTNAME-*.
+
+A key only applies when its corresponding variable is unset in the environment;
+see *ENVIRONMENT*. The file is the first of *--config-file*,
+*NIXGEN\_CONFIG\_FILE* and _/etc/nixgen/config_ that is given; only the last
+one may be missing. The *programs.nixgen* NixOS module writes
+_/etc/nixgen/config_.
+
+# ENVIRONMENT
+
+*NIXGEN\_CONFIG\_FILE*
+	Configuration file path (*--config-file* takes precedence).
+
+*NIXGEN\_FLAKE*
+	Flake directory, inside a git checkout. Overrides the *flake*
+	configuration value.
+
+*NIXGEN\_NIXOS\_CONFIGURATION*
+	Attribute of *nixosConfigurations* to build. Overrides the
+	*nixos\_configuration* configuration value.
+
+*NIXGEN\_REMOTE*
+	Git remote holding the tags. Overrides the *remote* configuration value.
+
 *NIXGEN\_TAG\_PREFIX*
-	Tag prefix. Default: *gen-*_<NIXGEN\_HOST>_*-*.
+	Tag prefix, which must not end with a digit. Overrides the *tag\_prefix*
+	configuration value.
 
 *NO\_COLOR*
 	Disables colours in *list*.
 
-When installed through the *programs.nixgen* NixOS module, the module options
-only set defaults: these variables still override them.
+The environment variables take precedence over the content of the configuration
+file.
 
 # FILES
+
+_/etc/nixgen/config_
+	Default configuration file, optional; see *CONFIGURATION FILE*.
 
 _/etc/nixos/flake.nix_
 	Locates the flake when *NIXGEN\_FLAKE* is unset.

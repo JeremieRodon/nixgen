@@ -50,12 +50,11 @@
 
 ## About The Project
 
-`nixgen` wraps `nixos-rebuild` for a flake-based NixOS configuration kept in git. Every system generation built from a commit gets an annotated tag `gen-<host>-<N>` pointing at that commit, pushed to the remote, where `<host>` is the machine's host name and `<N>` the generation number. On a host named `laptop`, checking out `gen-laptop-42` gives you the exact sources of generation 42.
+`nixgen` wraps `nixos-rebuild` for a flake-based NixOS configuration kept in git. Every generation gets a git tag pointing at the commit it was built from, pushed to your remote: on a host named `laptop`, checking out `gen-laptop-42` gives you the exact sources of generation 42.
 
-- Tags are derived from the revision each generation records (`system.configurationRevision`), so `nixgen sync` can rebuild them at any time, on any machine sharing the remote.
-- Deleting a generation with `nixgen` deletes its tag, locally and on the remote. Generations deleted otherwise (e.g. `nix-collect-garbage -d`) keep their tag until `nixgen sync`.
-- `switch` and `boot` refuse to build uncommitted changes; `test` lets you iterate on a dirty tree without creating a generation.
-- `yank` and `--replace` let a failed attempt be discarded so the next generation reuses its number.
+- Only committed changes become generations; `nixgen test` lets you iterate on a dirty tree.
+- Deleting a generation with `nixgen` deletes its tag too.
+- A broken generation can be discarded so the next one reuses its number.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 
@@ -66,16 +65,14 @@
 ### Prerequisites
 
 - A NixOS system configured from a flake, in a git checkout with a remote you can push to.
-- The flake sets the revision of each generation. Without it, no generation is tagged:
-  ```nix
-  system.configurationRevision = self.rev or self.dirtyRev or null;
-  ```
-- A recent `nixos-rebuild` (NixOS 26.11 or unstable): `nixgen` uses `list-generations --json`, `--store-path` and `--elevate`.
-- `sudo` rights. Run `nixgen` as your user, never as root: git operations must use your credentials.
+- NixOS 26.11 or unstable.
+- `sudo` rights. Run `nixgen` as your user, not as root.
 
 ### Installation
 
-Add the flake as an input and import its NixOS module:
+Pending addition to the nixpkgs repository, add the flake as an input, import its NixOS module, and record the revision of each generation (without it, nothing is tagged).
+
+For example:
 
 ```nix
 {
@@ -88,7 +85,7 @@ Add the flake as an input and import its NixOS module:
   };
 
   outputs = { self, nixpkgs, nixgen, ... }: {
-    # nixgen builds the configuration named after the host name, here `laptop`.
+    # By default, nixgen builds the configuration named after the host name, here `laptop`.
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
       modules = [
         nixgen.nixosModules.default
@@ -103,20 +100,10 @@ Add the flake as an input and import its NixOS module:
 }
 ```
 
-Module options (all optional):
+The defaults work for a flake at `/etc/nixos/flake.nix` (symlinks followed). The `programs.nixgen.*` options can change the flake directory, configuration, git remote and tag prefix; see `man nixgen` for them and for using the package without the module.
 
-| Option | Default | Environment variable |
-| --- | --- | --- |
-| `programs.nixgen.flake` | directory of `/etc/nixos/flake.nix`, symlinks resolved | `NIXGEN_FLAKE` |
-| `programs.nixgen.host` | host name at run time | `NIXGEN_HOST` |
-| `programs.nixgen.remote` | `origin` | `NIXGEN_REMOTE` |
-| `programs.nixgen.tagPrefix` | `gen-<host>-` | `NIXGEN_TAG_PREFIX` |
-
-Environment variables override the module options.
-
-> [!WARNING] Tags named `<prefix><N>` that belong to no existing generation are deleted, locally and on the remote.
-
-The package is also exposed as `packages.<system>.nixgen` and through `overlays.default`, for use without the module.
+> [!WARNING]
+> Tags named `<tag prefix><N>` (default `gen-<host name>-<N>`) that belong to no existing generation are deleted, locally and on the remote.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 
@@ -124,41 +111,27 @@ The package is also exposed as `packages.<system>.nixgen` and through `overlays.
 
 ## Usage
 
-See `man nixgen`.
-
-| Command | Effect |
-| --- | --- |
-| `nixgen test [OPTS] [ARGS]` | `nixos-rebuild test`; uncommitted changes allowed, no generation created |
-| `nixgen switch [OPTS] [ARGS]` | build `HEAD`, switch to it, tag and push the generation |
-| `nixgen boot [OPTS] [ARGS]` | same as `switch`, activated at next boot |
-| `nixgen yank` | roll back to the previous generation and delete the current one |
-| `nixgen del GENS...` | delete generations (`nix-env` syntax: `42 43`, `+5`, `30d`, `old`) |
-| `nixgen list` | list the generations with their revision, tag and labels |
-| `nixgen sync` | fetch and prune the remote, fast-forward local branches, reconcile tags |
-| `nixgen gc` | collect garbage |
-
-| Option | Applies to | Effect |
-| --- | --- | --- |
-| `--no-build-logs` | `test`, `switch`, `boot` | show the progress bar instead of the full build logs |
-| `--replace` | `switch`, `boot` | delete the current generation first, so the new one takes its number |
-
-Other arguments go to `nixos-rebuild` (`test`) or `nix build` (`switch`, `boot`).
-
-Untracked files are invisible to the flake, `test` included: `git add` new files before building.
-
 A typical cycle on a host named `laptop`:
 
 ```sh
-nixgen test                # iterate on a dirty tree
+nixgen test                # try uncommitted changes, no generation created
 git commit -am "Enable foo"
 nixgen switch              # generation 42, tagged gen-laptop-42
+nixgen yank                # if you want to discard 42 and go back to 41, 42 and its tag deleted
 ```
 
-If generation 42 turns out broken, drop it and its tag; the next `switch` creates 42 again:
+| Command | Effect |
+| --- | --- |
+| `nixgen test` | activate the working tree without creating a generation |
+| `nixgen switch` | build `HEAD`, switch to it, tag the generation |
+| `nixgen boot` | same as `switch`, activated at next boot |
+| `nixgen yank` | roll back and delete the current generation |
+| `nixgen del GENS...` | delete generations |
+| `nixgen list` | list generations with their revision and tag |
+| `nixgen sync` | sync with the remote and repair tags, e.g. after an offline build |
+| `nixgen gc` | collect garbage |
 
-```sh
-nixgen yank                # back to 41, generation 42 and gen-laptop-42 deleted
-```
+`git add` new files before building: untracked files are invisible to the flake. Options and details are in `man nixgen`.
 
 `nixgen list` marks dirty revisions with `+`, in yellow on a terminal:
 
@@ -177,8 +150,6 @@ GEN  DATE                NIXOS                    KERNEL   REVISION      TAG    
 
 The running system gets its own `*` row when it matches no generation, as after `nixgen test`.
 
-If the remote is unreachable after a build, the generation is still created; run `nixgen sync` later to push its tag.
-
 <p align="right">(<a href="#top">back to top</a>)</p>
 
 <!-- CONTRIBUTING -->
@@ -195,17 +166,7 @@ Contributions are welcome. Open an issue to discuss significant changes before s
 6. Push to the Branch (`git push origin feature/AmazingFeature`)
 7. Open a Pull Request
 
-The pre-commit hook checks the staged content, and aborts the commit on failure, with:
-
-- `nix fmt -- --ci`: Nix formatting;
-- `nix run nixpkgs#shfmt -- -i 2 -d src/`: Bash formatting;
-- `nix flake check`: `shellcheck` on the scripts and evaluation of the NixOS module.
-
-Run your uncommitted version from the repository (`git add` new files first):
-
-```sh
-nix run .#nixgen -- list
-```
+Run your uncommitted version with `nix run .#nixgen -- list`.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 

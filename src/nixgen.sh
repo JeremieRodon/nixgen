@@ -11,9 +11,16 @@ set -euo pipefail
 
 VERSION=0.1.0
 PROFILE=/nix/var/nix/profiles/system
-REMOTE=${NIXGEN_REMOTE:-origin}
-HOST=${NIXGEN_HOST:-$(uname -n)}
-TAG_PREFIX=${NIXGEN_TAG_PREFIX:-gen-$HOST-}
+DEFAULT_CONFIG_FILE=/etc/nixgen/config
+CONFIG_FILE=${NIXGEN_CONFIG_FILE:-}
+
+CMD=
+ACTION=
+ERROR=
+REPLACE=0
+LOGS=1
+GENS=()
+FORWARD=()
 
 info() { echo "nixgen: $*" >&2; }
 die() {
@@ -21,50 +28,179 @@ die() {
   exit 1
 }
 
-if [ "${1:-}" = --version ]; then
-  echo "nixgen $VERSION"
-  exit
-fi
-
-[ "$EUID" -ne 0 ] || die "run as your user; nixgen calls sudo itself"
-if [ -n "${NIXGEN_FLAKE:-}" ]; then
-  REPO=$(readlink -f "$NIXGEN_FLAKE")
-else
-  [ -e /etc/nixos/flake.nix ] || die "/etc/nixos/flake.nix not found; set NIXGEN_FLAKE"
-  REPO=$(dirname "$(readlink -f /etc/nixos/flake.nix)")
-fi
-[ -e "$REPO/flake.nix" ] || die "$REPO/flake.nix not found"
-
-g() { git -C "$REPO" "$@"; }
-
 usage() {
   cat <<EOF
-Usage: nixgen <command> [args]
+Usage: nixgen <command> [OPTIONS] [-- ARGS]
 
-  test [OPTS] [ARGS]         nixos-rebuild test, uncommitted changes allowed
-  switch [OPTS] [ARGS]       build HEAD, switch to it, tag and push the generation
-  boot [OPTS] [ARGS]         same as switch, activated at next boot
-  yank                       roll back to the previous generation and delete the current one
-  del GENS...                delete generations (nix-env syntax: 42 43, +5, 30d, old)
-  list                       list generations with their revision, tag and labels
-  sync                       fetch and prune the remote, fast-forward branches, reconcile tags
-  gc                         collect garbage
-  --version                  print the version
+COMMANDS:
+  test         nixos-rebuild test, uncommitted changes allowed
+  switch       build HEAD, switch to it, tag and push the generation
+  boot         same as switch, activated at next boot
+  yank         roll back to the previous generation and delete the current one
+  del GENS...  delete generations (nix-env syntax: 42 43, +5, 30d, old)
+  list         list generations with their revision, tag and labels
+  sync         fetch and prune the remote, fast-forward branches, reconcile tags
+  gc           collect garbage
+  help         print this help
 
-OPTS:
-  --no-build-logs  show the progress bar instead of full build logs (-L)
-  --replace        switch, boot: delete the current generation first, so the new one takes its number
-ARGS go to nixos-rebuild (test) or nix build (switch, boot).
+OPTIONS:
+  --config-file PATH  configuration file (default: $DEFAULT_CONFIG_FILE)
+  --no-build-logs     test, switch, boot: show the progress bar instead of full build logs (-L)
+  --replace           switch, boot: delete the current generation first, so the new one takes its number
+  -h, --help          print this help
+  --version           print the version
+  -- ARGS             test, switch, boot: pass ARGS to nixos-rebuild (test) or nix build (switch, boot)
 
 ENVIRONMENT:
-  NIXGEN_FLAKE       flake directory, inside a git checkout (default: directory of /etc/nixos/flake.nix, symlinks resolved)
-  NIXGEN_HOST        nixosConfigurations attribute (default: host name)
-  NIXGEN_REMOTE      git remote holding the tags (default: origin)
-  NIXGEN_TAG_PREFIX  tag prefix (default: gen-<NIXGEN_HOST>-)
+  NIXGEN_CONFIG_FILE          configuration file, overridden by --config-file (default: $DEFAULT_CONFIG_FILE)
+  NIXGEN_FLAKE                flake directory, inside a git checkout (default: directory of /etc/nixos/flake.nix, symlinks resolved)
+  NIXGEN_NIXOS_CONFIGURATION  nixosConfigurations attribute to build (default: \$HOSTNAME)
+  NIXGEN_REMOTE               git remote holding the tags (default: origin)
+  NIXGEN_TAG_PREFIX           tag prefix (default: gen-\$HOSTNAME-)
 
 The flake must set system.configurationRevision = self.rev or self.dirtyRev or null.
+See nixgen(1) for the configuration file and list format.
 EOF
 }
+
+# Assigns $1 to the variable named $2, expanding $NAME and ${NAME}; $$ is a literal $.
+# $3 locates errors.
+expand() {
+  local s=$1 out='' name
+  # shellcheck disable=SC2016
+  local re='^([^$]*)\$(\$|\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))(.*)$'
+  while [[ $s =~ $re ]]; do
+    out+=${BASH_REMATCH[1]}
+    if [ "${BASH_REMATCH[2]}" = '$' ]; then
+      out+='$'
+    else
+      name=${BASH_REMATCH[3]:-${BASH_REMATCH[4]}}
+      [ -n "${!name:-}" ] || die "$3: \$$name is unset or empty"
+      out+=${!name}
+    fi
+    s=${BASH_REMATCH[5]}
+  done
+  [[ $s != *'$'* ]] || die "$3: invalid \$; write \$\$ for a literal \$"
+  printf -v "$2" %s "$out$s"
+}
+
+# Reads key=value lines into the NIXGEN_* variables not already set in the environment.
+load_config() {
+  local line key n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ $line =~ ^(flake|nixos_configuration|remote|tag_prefix)=(.*)$ ]] ||
+      die "$CONFIG_FILE:$n: expected {flake,nixos_configuration,remote,tag_prefix}=<value>"
+    key=NIXGEN_${BASH_REMATCH[1]^^}
+    [ -n "${!key:-}" ] || expand "${BASH_REMATCH[2]}" "$key" "$CONFIG_FILE:$n"
+  done <"$CONFIG_FILE"
+}
+
+# Sets REMOTE, NIXOS_CONFIGURATION, TAG_PREFIX and REPO from the environment and configuration file.
+resolve_settings() {
+  if [ -n "$CONFIG_FILE" ]; then
+    [ -e "$CONFIG_FILE" ] || die "configuration file $CONFIG_FILE not found"
+    load_config
+  elif [ -e "$DEFAULT_CONFIG_FILE" ]; then
+    CONFIG_FILE=$DEFAULT_CONFIG_FILE
+    load_config
+  fi
+  REMOTE=${NIXGEN_REMOTE:-origin}
+  NIXOS_CONFIGURATION=${NIXGEN_NIXOS_CONFIGURATION:-$HOSTNAME}
+  TAG_PREFIX=${NIXGEN_TAG_PREFIX:-gen-$HOSTNAME-}
+  git check-ref-format "refs/tags/${TAG_PREFIX}0" || die "invalid tag prefix $TAG_PREFIX"
+  # A trailing digit would make is_gen_tag match other prefixes' tags (gen-pc for gen-pc25).
+  [[ $TAG_PREFIX != *[0-9] ]] || die "tag prefix $TAG_PREFIX must not end with a digit"
+  if [ -n "${NIXGEN_FLAKE:-}" ]; then
+    REPO=$(readlink -f "$NIXGEN_FLAKE")
+  else
+    [ -e /etc/nixos/flake.nix ] || die "/etc/nixos/flake.nix not found; set NIXGEN_FLAKE"
+    REPO=$(dirname "$(readlink -f /etc/nixos/flake.nix)")
+  fi
+  [ -e "$REPO/flake.nix" ] || die "$REPO/flake.nix not found"
+}
+
+# Errors are only reported by validate_args, so --help and --version win over them.
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+    --config-file)
+      if [ $# -ge 2 ]; then
+        CONFIG_FILE=$2
+        shift
+      else
+        ERROR=${ERROR:-"--config-file: missing path"}
+      fi
+      ;;
+    --config-file=*) CONFIG_FILE=${1#*=} ;;
+    --replace) REPLACE=1 ;;
+    --no-build-logs) LOGS=0 ;;
+    -h | --help) ACTION=${ACTION:-help} ;;
+    --version) ACTION=${ACTION:-version} ;;
+    --)
+      shift
+      FORWARD=("$@")
+      break
+      ;;
+    -*) ERROR=${ERROR:-"unknown option $1; pass options for nix build or nixos-rebuild after --"} ;;
+    *)
+      if [ -n "$CMD" ]; then
+        GENS+=("$1")
+      else
+        CMD=$1
+        [ "$CMD" != help ] || ACTION=${ACTION:-help}
+      fi
+      ;;
+    esac
+    shift
+  done
+}
+
+# Handles --help and --version, then rejects options and arguments the command does not take.
+validate_args() {
+  case $ACTION in
+  help)
+    usage
+    exit
+    ;;
+  version)
+    echo "nixgen $VERSION"
+    exit
+    ;;
+  esac
+
+  [ -z "$ERROR" ] || die "$ERROR"
+  case $CMD in
+  test | switch | boot | yank | del | list | sync | gc) ;;
+  "")
+    usage >&2
+    exit 1
+    ;;
+  *)
+    info "unknown command $CMD"
+    usage >&2
+    exit 1
+    ;;
+  esac
+  case $CMD in
+  switch | boot) ;;
+  *) [ "$REPLACE" = 0 ] || die "--replace: only for switch and boot" ;;
+  esac
+  case $CMD in
+  test | switch | boot) ;;
+  *)
+    [ "$LOGS" = 1 ] || die "--no-build-logs: only for test, switch and boot"
+    [ ${#FORWARD[@]} -eq 0 ] || die "--: only for test, switch and boot"
+    ;;
+  esac
+  case $CMD in
+  del) [ ${#GENS[@]} -gt 0 ] || die "del: no generation given" ;;
+  *) [ ${#GENS[@]} -eq 0 ] || die "$CMD: unexpected argument ${GENS[0]}" ;;
+  esac
+}
+
+g() { git -C "$REPO" "$@"; }
 
 # generation, revision, date, nixos version, kernel version, current
 gens_tsv() {
@@ -125,7 +261,7 @@ reconcile_tags() {
       continue
     fi
     want["$TAG_PREFIX$n"]=$rev
-    msg["$TAG_PREFIX$n"]="NixOS generation $n of $HOST"$'\n\n'"Date: $date"$'\n'"NixOS: $ver"$'\n'"Kernel: $kernel"
+    msg["$TAG_PREFIX$n"]="NixOS generation $n of $NIXOS_CONFIGURATION"$'\n\n'"Date: $date"$'\n'"NixOS: $ver"$'\n'"Kernel: $kernel"
   done < <(gens_tsv)
   [ ${#untagged[@]} -eq 0 ] ||
     info "untagged generations (no clean revision recorded): ${untagged[*]}"
@@ -193,34 +329,23 @@ fast_forward_branches() {
 }
 
 cmd_test() {
-  local a logs=1 args=()
-  for a in "$@"; do
-    if [ "$a" = --no-build-logs ]; then logs=0; else args+=("$a"); fi
-  done
-  [ "$logs" = 0 ] || args=(-L "${args[@]}")
-  nixos-rebuild test --flake "$REPO#$HOST" --elevate sudo "${args[@]}"
+  local args=("${FORWARD[@]}")
+  [ "$LOGS" = 0 ] || args=(-L "${args[@]}")
+  nixos-rebuild test --flake "$REPO#$NIXOS_CONFIGURATION" --elevate sudo "${args[@]}"
 }
 
 cmd_rebuild() {
-  local action=$1 replace=0 logs=1 a head out n rev untracked
-  local args=()
-  shift
-  for a in "$@"; do
-    case $a in
-    --replace) replace=1 ;;
-    --no-build-logs) logs=0 ;;
-    *) args+=("$a") ;;
-    esac
-  done
-  [ "$logs" = 0 ] || args=(-L "${args[@]}")
+  local action=$1 head out n rev untracked
+  local args=("${FORWARD[@]}")
+  [ "$LOGS" = 0 ] || args=(-L "${args[@]}")
 
   g diff --quiet HEAD -- || die "uncommitted changes in $REPO; commit them or use 'nixgen test'"
   untracked=$(g ls-files --others --exclude-standard)
   [ -z "$untracked" ] || info "untracked files are excluded from the build:"$'\n'"$untracked"
   head=$(g rev-parse HEAD)
 
-  out=$(nix build --no-link --print-out-paths "${args[@]}" "$REPO#nixosConfigurations.$HOST.config.system.build.toplevel")
-  [ "$replace" = 0 ] || drop_current_gen
+  out=$(nix build --no-link --print-out-paths "${args[@]}" "$REPO#nixosConfigurations.$NIXOS_CONFIGURATION.config.system.build.toplevel")
+  [ "$REPLACE" = 0 ] || drop_current_gen
   nixos-rebuild "$action" --store-path "$out" --no-reexec --elevate sudo
 
   n=$(current_gen)
@@ -245,8 +370,7 @@ cmd_yank() {
 }
 
 cmd_del() {
-  [ $# -gt 0 ] || die "del: no generation given"
-  sudo nix-env --profile "$PROFILE" --delete-generations "$@"
+  sudo nix-env --profile "$PROFILE" --delete-generations "${GENS[@]}"
   refresh_boot_entries
   reconcile_tags
 }
@@ -319,23 +443,21 @@ cmd_sync() {
   reconcile_tags
 }
 
-case "${1:-}" in
-test)
-  shift
-  cmd_test "$@"
-  ;;
-switch | boot) cmd_rebuild "$@" ;;
-yank) cmd_yank ;;
-del)
-  shift
-  cmd_del "$@"
-  ;;
-list) cmd_list ;;
-sync) cmd_sync ;;
-gc) sudo nix-collect-garbage ;;
-"" | -h | --help | help) usage ;;
-*)
-  usage >&2
-  exit 1
-  ;;
-esac
+main() {
+  parse_args "$@"
+  validate_args
+  [ "$EUID" -ne 0 ] || die "run as your user; nixgen calls sudo itself"
+  resolve_settings
+
+  case $CMD in
+  test) cmd_test ;;
+  switch | boot) cmd_rebuild "$CMD" ;;
+  yank) cmd_yank ;;
+  del) cmd_del ;;
+  list) cmd_list ;;
+  sync) cmd_sync ;;
+  gc) sudo nix-collect-garbage ;;
+  esac
+}
+
+main "$@"
