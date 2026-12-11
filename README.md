@@ -70,9 +70,15 @@
 
 ### Installation
 
-Pending addition to the nixpkgs repository, add the flake as an input, import its NixOS module, and record the revision of each generation (without it, nothing is tagged).
+Try it without installing, on a flake at `/etc/nixos/flake.nix`:
 
-For example:
+```sh
+nix run github:JeremieRodon/nixgen -- list
+```
+
+#### NixOS module
+
+In your system flake:
 
 ```nix
 {
@@ -85,11 +91,12 @@ For example:
   };
 
   outputs = { self, nixpkgs, nixgen, ... }: {
-    # By default, nixgen builds the configuration named after the host name, here `laptop`.
+    # nixgen builds the configuration named after the host name, here `laptop`.
     nixosConfigurations.laptop = nixpkgs.lib.nixosSystem {
       modules = [
         nixgen.nixosModules.default
         {
+          # Without it, no generation is tagged.
           system.configurationRevision = self.rev or self.dirtyRev or null;
           programs.nixgen.enable = true;
         }
@@ -100,7 +107,32 @@ For example:
 }
 ```
 
-The defaults work for a flake at `/etc/nixos/flake.nix` (symlinks followed). The `programs.nixgen.*` options can change the flake directory, configuration, git remote and tag prefix; see `man nixgen` for them and for using the package without the module.
+The defaults expect the flake at `/etc/nixos/flake.nix` (symlinks followed). Otherwise, or to change anything else:
+
+```nix
+programs.nixgen = {
+  enable = true;
+  flake = "$HOME/nixos-config";      # $VAR expands at run time
+  nixosConfiguration = "desktop";    # default: $HOSTNAME
+  remote = "upstream";               # default: origin
+  tagPrefix = "nixos-$HOSTNAME-";    # default: gen-$HOSTNAME-
+};
+```
+
+#### Package only
+
+Keep `system.configurationRevision` as above, install the package, and configure through `NIXGEN_*` environment variables or a configuration file (see `man nixgen`):
+
+```nix
+# `nixgen` is the flake input, passed through `specialArgs`.
+{ pkgs, nixgen, ... }:
+{
+  environment.systemPackages = [ nixgen.packages.${pkgs.stdenv.hostPlatform.system}.nixgen ];
+  environment.sessionVariables.NIXGEN_FLAKE = "/home/alice/nixos-config";
+}
+```
+
+`nixgen.overlays.default` provides `pkgs.nixgen` instead.
 
 > [!WARNING]
 > Tags named `<tag prefix><N>` (default `gen-<host name>-<N>`) that belong to no existing generation are deleted, locally and on the remote.
